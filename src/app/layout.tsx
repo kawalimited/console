@@ -15,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Minecraft Live Console — Pterodactyl",
+  title: "Minecraft Command Console — Pterodactyl",
   description:
-    "Monitoring real-time dan Live Console Minecraft Server berbasis Pterodactyl Client API & WebSocket.",
+    "Monitoring server dan pengiriman command Minecraft langsung melalui Pterodactyl Client API.",
 };
 
 export const viewport: Viewport = {
