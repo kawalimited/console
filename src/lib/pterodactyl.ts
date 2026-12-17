@@ -57,24 +57,49 @@ export function getPterodactylConfig(): PterodactylConfig {
   return { baseUrl, apiKey, serverId };
 }
 
-function buildHeaders(apiKey: string): HeadersInit {
-  return {
+function buildHeaders(apiKey: string, hasBody: boolean): HeadersInit {
+  const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
-    Accept: "application/vnd.pterodactyl.v1+json, application/json",
-    "Content-Type": "application/json",
+    Accept: "application/json",
+    "User-Agent": "Minecraft-Live-Console/1.0",
   };
+  if (hasBody) {
+    headers["Content-Type"] = "application/json";
+  }
+  return headers;
 }
 
-function extractPteroErrorMessage(body: unknown, fallback: string): string {
-  if (body && typeof body === "object" && "errors" in body) {
-    const errors = (body as { errors?: Array<{ detail?: string; code?: string }> }).errors;
-    if (Array.isArray(errors) && errors.length > 0) {
-      const detail = errors[0]?.detail;
-      if (typeof detail === "string" && detail.trim()) {
-        return detail.trim();
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  const contentType = res.headers.get("content-type") ?? "";
+  const rawText = await res.text().catch(() => "");
+
+  if (contentType.includes("application/json") || rawText.trim().startsWith("{")) {
+    try {
+      const body = JSON.parse(rawText) as {
+        errors?: Array<{ detail?: string; code?: string }>;
+      };
+      if (Array.isArray(body?.errors) && body.errors.length > 0) {
+        const detail = body.errors[0]?.detail;
+        if (typeof detail === "string" && detail.trim()) {
+          return detail.trim();
+        }
       }
+    } catch {
+      // Fallback below
     }
   }
+
+  const lower = rawText.toLowerCase();
+  if (
+    res.status === 403 &&
+    (lower.includes("cloudflare") ||
+      lower.includes("cf-ray") ||
+      lower.includes("just a moment") ||
+      lower.includes("<html"))
+  ) {
+    return "Request diblokir oleh Cloudflare/WAF atau firewall panel (HTTP 403 HTML, bukan respons JSON Pterodactyl).";
+  }
+
   return fallback;
 }
 
@@ -84,11 +109,12 @@ export async function pteroFetch(
 ): Promise<Response> {
   const { baseUrl, apiKey } = getPterodactylConfig();
   const url = `${baseUrl}${path}`;
+  const hasBody = init.body !== undefined && init.body !== null;
 
   const response = await fetch(url, {
     ...init,
     headers: {
-      ...buildHeaders(apiKey),
+      ...buildHeaders(apiKey, hasBody),
       ...(init.headers ?? {}),
     },
     cache: "no-store",
@@ -119,25 +145,19 @@ export async function fetchServerOverview(): Promise<ServerInfoResponse> {
   ]);
 
   if (!detailsRes.ok) {
-    const errBody = await detailsRes.json().catch(() => null);
-    throw new PterodactylApiError(
-      extractPteroErrorMessage(
-        errBody,
-        `Gagal membaca detail server (HTTP ${detailsRes.status}).`
-      ),
-      detailsRes.status
+    const msg = await readErrorMessage(
+      detailsRes,
+      `Gagal membaca detail server (HTTP ${detailsRes.status}).`
     );
+    throw new PterodactylApiError(msg, detailsRes.status);
   }
 
   if (!resourcesRes.ok) {
-    const errBody = await resourcesRes.json().catch(() => null);
-    throw new PterodactylApiError(
-      extractPteroErrorMessage(
-        errBody,
-        `Gagal membaca penggunaan resource (HTTP ${resourcesRes.status}).`
-      ),
-      resourcesRes.status
+    const msg = await readErrorMessage(
+      resourcesRes,
+      `Gagal membaca penggunaan resource (HTTP ${resourcesRes.status}).`
     );
+    throw new PterodactylApiError(msg, resourcesRes.status);
   }
 
   const detailsJson = await detailsRes.json();
@@ -206,14 +226,11 @@ export async function fetchWebsocketCredentials(): Promise<{
   );
 
   if (!res.ok) {
-    const errBody = await res.json().catch(() => null);
-    throw new PterodactylApiError(
-      extractPteroErrorMessage(
-        errBody,
-        `Gagal mendapatkan kredensial WebSocket (HTTP ${res.status}). Pastikan API Key memiliki izin websocket.connect.`
-      ),
-      res.status
+    const msg = await readErrorMessage(
+      res,
+      `Gagal mendapatkan kredensial WebSocket (HTTP ${res.status}). Pastikan API Key memiliki izin websocket.connect.`
     );
+    throw new PterodactylApiError(msg, res.status);
   }
 
   const json = await res.json();
@@ -244,9 +261,7 @@ export async function sendConsoleCommand(command: string): Promise<void> {
     return;
   }
 
-  const errBody = await res.json().catch(() => null);
   let fallback = `Gagal mengirim command (HTTP ${res.status}).`;
-
   if (res.status === 401) {
     fallback = "API Key Pterodactyl tidak valid atau telah dicabut (401).";
   } else if (res.status === 403) {
@@ -259,8 +274,6 @@ export async function sendConsoleCommand(command: string): Promise<void> {
       "Tidak dapat mengirim command karena server sedang offline atau node Wings tidak merespons (502).";
   }
 
-  throw new PterodactylApiError(
-    extractPteroErrorMessage(errBody, fallback),
-    res.status
-  );
+  const msg = await readErrorMessage(res, fallback);
+  throw new PterodactylApiError(msg, res.status);
 }
