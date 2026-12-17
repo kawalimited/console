@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: #050507;
+  color: #f3eff0;
+  min-height: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(107, 18, 32, 0.22), transparent 36%),
+    radial-gradient(circle at 90% 10%, rgba(255, 31, 58, 0.08), transparent 30%),
+    linear-gradient(180deg, #050507 0%, #090608 55%, #050507 100%);
+  background-attachment: fixed;
+}
+
+/* Custom sleek red-black scrollbar */
+.console-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.console-scroll::-webkit-scrollbar-track {
+  background: #09080a;
+}
+
+.console-scroll::-webkit-scrollbar-thumb {
+  background: #3d0d14;
+  border-radius: 9999px;
+}
+
+.console-scroll::-webkit-scrollbar-thumb:hover {
+  background: #7d1828;
+}
+
+.neon-border {
+  border: 1px solid rgba(255, 31, 58, 0.22);
+}
+
+.neon-card {
+  background: linear-gradient(180deg, rgba(16, 11, 13, 0.92), rgba(9, 7, 9, 0.95));
+  border: 1px solid rgba(107, 18, 32, 0.45);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.terminal-frame {
+  background: linear-gradient(180deg, rgba(7, 5, 7, 0.98), rgba(5, 4, 6, 0.99));
+  border: 1px solid rgba(255, 31, 58, 0.28);
+  box-shadow: 0 0 0 1px rgba(107, 18, 32, 0.25), 0 12px 40px rgba(0, 0, 0, 0.65);
+}
