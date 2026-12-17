@@ -5,20 +5,10 @@ export type ServerState =
   | "stopping"
   | "unknown";
 
-export type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG" | "SYSTEM" | "CMD";
-
 export type ApiConnectionStatus =
   | "checking"
   | "connected"
   | "unconfigured"
-  | "error";
-
-export type WsConnectionStatus =
-  | "disconnected"
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "token_expired"
   | "error";
 
 export interface ServerLimits {
@@ -50,19 +40,18 @@ export interface ServerInfoResponse {
   fetchedAt: string;
 }
 
-export interface ConsoleLogEntry {
-  id: string;
-  timestamp: string | null;
-  receivedAt: string;
-  level: LogLevel;
-  message: string;
-  raw: string;
-}
-
 export interface CommandApiResponse {
   ok: boolean;
-  type: "sent" | "power_notice" | "error";
+  type: "sent" | "blocked" | "error";
   command: string;
   message: string;
   status?: number;
+}
+
+export interface SentCommandItem {
+  id: string;
+  command: string;
+  time: string;
+  status: "sent" | "blocked" | "error";
+  message: string;
 }
