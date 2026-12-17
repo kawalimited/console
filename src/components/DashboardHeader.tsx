@@ -11,22 +11,17 @@ import {
   Radio,
   Server,
   ShieldAlert,
-  Wifi,
 } from "lucide-react";
 import { formatBytes, formatUptime } from "@/lib/logParser";
 import type {
   ApiConnectionStatus,
   ServerInfoResponse,
-  ServerResources,
   ServerState,
-  WsConnectionStatus,
 } from "@/lib/types";
 
 interface DashboardHeaderProps {
   server: ServerInfoResponse | null;
-  liveResources: ServerResources | null;
   apiStatus: ApiConnectionStatus;
-  wsStatus: WsConnectionStatus;
   apiError: string | null;
 }
 
@@ -91,48 +86,6 @@ function getApiBadge(status: ApiConnectionStatus) {
   }
 }
 
-function getWsBadge(status: WsConnectionStatus) {
-  switch (status) {
-    case "connected":
-      return {
-        label: "WS LIVE",
-        color: "text-emerald-300 border-emerald-500/30 bg-emerald-950/30",
-        dot: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]",
-      };
-    case "connecting":
-      return {
-        label: "WS CONNECTING",
-        color: "text-amber-300 border-amber-500/30 bg-amber-950/30",
-        dot: "bg-amber-400 animate-pulse",
-      };
-    case "reconnecting":
-      return {
-        label: "WS RECONNECTING",
-        color: "text-orange-300 border-orange-500/35 bg-orange-950/35",
-        dot: "bg-orange-400 animate-pulse",
-      };
-    case "token_expired":
-      return {
-        label: "WS RENEW TOKEN",
-        color: "text-amber-300 border-amber-500/35 bg-amber-950/35",
-        dot: "bg-amber-400 animate-pulse",
-      };
-    case "error":
-      return {
-        label: "WS ERROR",
-        color: "text-red-300 border-crimson-neon/45 bg-crimson-950/60",
-        dot: "bg-crimson-neon",
-      };
-    case "disconnected":
-    default:
-      return {
-        label: "WS DISCONNECTED",
-        color: "text-zinc-400 border-zinc-700/60 bg-zinc-900/60",
-        dot: "bg-zinc-500",
-      };
-  }
-}
-
 function clampPct(value: number): number {
   if (!Number.isFinite(value) || value < 0) return 0;
   return Math.min(value, 100);
@@ -140,18 +93,15 @@ function clampPct(value: number): number {
 
 export default function DashboardHeader({
   server,
-  liveResources,
   apiStatus,
-  wsStatus,
   apiError,
 }: DashboardHeaderProps) {
   const [copiedIp, setCopiedIp] = useState(false);
 
-  const resources = liveResources ?? server?.resources ?? null;
+  const resources = server?.resources ?? null;
   const currentState: ServerState = resources?.state ?? "unknown";
   const stateInfo = STATE_STYLE[currentState];
   const apiBadge = getApiBadge(apiStatus);
-  const wsBadge = getWsBadge(wsStatus);
 
   const address =
     server && server.ip !== "-"
@@ -162,7 +112,8 @@ export default function DashboardHeader({
 
   const cpuValue = resources?.cpuAbsolute ?? 0;
   const cpuLimit = server?.limits.cpuPercent ?? 0;
-  const cpuPct = cpuLimit > 0 ? clampPct((cpuValue / cpuLimit) * 100) : clampPct(cpuValue);
+  const cpuPct =
+    cpuLimit > 0 ? clampPct((cpuValue / cpuLimit) * 100) : clampPct(cpuValue);
 
   const memBytes = resources?.memoryBytes ?? 0;
   const memLimitBytes = (server?.limits.memoryMb ?? 0) * 1024 * 1024;
@@ -180,15 +131,15 @@ export default function DashboardHeader({
       setCopiedIp(true);
       setTimeout(() => setCopiedIp(false), 1800);
     } catch {
-      // Clipboard blocked on insecure context
+      // Clipboard unavailable
     }
   };
 
   return (
     <header className="space-y-3">
-      {/* Top Identity & Connection Bar (Read-only, ZERO power controls) */}
+      {/* Top Identity & API Status Bar */}
       <div className="neon-card rounded-xl px-4 py-3.5 sm:px-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-start gap-3 sm:items-center">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-crimson-neon/40 bg-crimson-950/80 text-crimson-neon shadow-neon-soft">
               <Server className="h-5 w-5" />
@@ -196,7 +147,7 @@ export default function DashboardHeader({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="truncate text-base font-semibold tracking-tight text-white sm:text-lg">
-                  {server?.name ?? "Minecraft Live Console"}
+                  {server?.name ?? "Minecraft Command Console"}
                 </h1>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold tracking-wider ${stateInfo.badge}`}
@@ -237,22 +188,13 @@ export default function DashboardHeader({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium tracking-wide ${apiBadge.color}`}
-            >
-              <Radio className="h-3 w-3" />
-              <span className={`h-1.5 w-1.5 rounded-full ${apiBadge.dot}`} />
-              {apiBadge.label}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium tracking-wide ${wsBadge.color}`}
-            >
-              <Wifi className="h-3 w-3" />
-              <span className={`h-1.5 w-1.5 rounded-full ${wsBadge.dot}`} />
-              {wsBadge.label}
-            </span>
-          </div>
+          <span
+            className={`inline-flex w-fit items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium tracking-wide ${apiBadge.color}`}
+          >
+            <Radio className="h-3 w-3" />
+            <span className={`h-1.5 w-1.5 rounded-full ${apiBadge.dot}`} />
+            {apiBadge.label}
+          </span>
         </div>
 
         {apiError && (
@@ -263,9 +205,8 @@ export default function DashboardHeader({
         )}
       </div>
 
-      {/* Monitoring Metrics Row (Read-Only) */}
+      {/* Monitoring Metrics Row */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        {/* CPU */}
         <div className="neon-card rounded-xl px-4 py-3">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span className="inline-flex items-center gap-1.5 font-medium">
@@ -292,7 +233,6 @@ export default function DashboardHeader({
           </div>
         </div>
 
-        {/* RAM */}
         <div className="neon-card rounded-xl px-4 py-3">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span className="inline-flex items-center gap-1.5 font-medium">
@@ -319,7 +259,6 @@ export default function DashboardHeader({
           </div>
         </div>
 
-        {/* Disk */}
         <div className="neon-card rounded-xl px-4 py-3">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span className="inline-flex items-center gap-1.5 font-medium">
