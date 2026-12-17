@@ -1,65 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Trash2, XCircle } from "lucide-react";
 import CommandBar from "@/components/CommandBar";
 import DashboardHeader from "@/components/DashboardHeader";
-import TerminalConsole from "@/components/TerminalConsole";
-import { parseConsoleLine } from "@/lib/logParser";
+import { formatCurrentTime } from "@/lib/logParser";
 import type {
   ApiConnectionStatus,
   CommandApiResponse,
-  ConsoleLogEntry,
+  SentCommandItem,
   ServerInfoResponse,
-  ServerResources,
-  ServerState,
-  WsConnectionStatus,
 } from "@/lib/types";
 
-const MAX_LOG_LINES = 1000;
 const MAX_HISTORY_ITEMS = 40;
-const SERVER_POLL_INTERVAL_MS = 15000;
-
-function normalizeWsState(raw: string): ServerState {
-  if (
-    raw === "running" ||
-    raw === "offline" ||
-    raw === "starting" ||
-    raw === "stopping"
-  ) {
-    return raw;
-  }
-  return "unknown";
-}
+const MAX_SENT_RESULTS = 30;
+const SERVER_POLL_INTERVAL_MS = 10000;
 
 export default function ConsoleApp() {
   const [server, setServer] = useState<ServerInfoResponse | null>(null);
-  const [liveResources, setLiveResources] = useState<ServerResources | null>(null);
   const [apiStatus, setApiStatus] = useState<ApiConnectionStatus>("checking");
-  const [wsStatus, setWsStatus] = useState<WsConnectionStatus>("disconnected");
   const [apiError, setApiError] = useState<string | null>(null);
-  const [logs, setLogs] = useState<ConsoleLogEntry[]>([]);
-  const [autoScroll, setAutoScroll] = useState(true);
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
+  const [sentResults, setSentResults] = useState<SentCommandItem[]>([]);
   const [isSending, setIsSending] = useState(false);
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectAttemptRef = useRef(0);
-  const isUnmountedRef = useRef(false);
-  const renewingTokenRef = useRef(false);
-
-  const appendLog = useCallback((rawLine: string, forcedLevel?: ConsoleLogEntry["level"]) => {
-    const entry = parseConsoleLine(rawLine, forcedLevel);
-    setLogs((prev) => {
-      const next = [...prev, entry];
-      if (next.length > MAX_LOG_LINES) {
-        return next.slice(next.length - MAX_LOG_LINES);
-      }
-      return next;
-    });
-  }, []);
-
-  // Load saved local command history
+  // Load local command history
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem("mc_console_history");
@@ -70,7 +35,7 @@ export default function ConsoleApp() {
         }
       }
     } catch {
-      // Ignore storage restrictions
+      // Ignore storage errors
     }
   }, []);
 
@@ -83,7 +48,7 @@ export default function ConsoleApp() {
       try {
         window.localStorage.setItem("mc_console_history", JSON.stringify(deduped));
       } catch {
-        // Ignore storage restrictions
+        // Ignore storage errors
       }
       return deduped;
     });
@@ -95,21 +60,14 @@ export default function ConsoleApp() {
       const data = await res.json();
 
       if (!res.ok) {
-        if (data?.configured === false) {
-          setApiStatus("unconfigured");
-        } else {
-          setApiStatus("error");
-        }
+        setApiStatus(data?.configured === false ? "unconfigured" : "error");
         setApiError(data?.error ?? `Gagal menghubungi API (HTTP ${res.status}).`);
-        return false;
+        return;
       }
 
-      const info = data as ServerInfoResponse;
-      setServer(info);
-      setLiveResources((prev) => prev ?? info.resources);
+      setServer(data as ServerInfoResponse);
       setApiStatus("connected");
       setApiError(null);
-      return true;
     } catch (err) {
       setApiStatus("error");
       setApiError(
@@ -117,275 +75,21 @@ export default function ConsoleApp() {
           ? `Tidak dapat terhubung ke backend API: ${err.message}`
           : "Tidak dapat terhubung ke backend API."
       );
-      return false;
     }
   }, []);
 
-  const fetchWsCreds = useCallback(async (): Promise<{
-    token: string;
-    socket: string;
-    unconfigured?: boolean;
-  } | null> => {
-    try {
-      const res = await fetch("/api/websocket", { cache: "no-store" });
-      const data = await res.json();
-
-      if (!res.ok) {
-        appendLog(
-          data?.error ?? `Gagal mengambil token WebSocket (HTTP ${res.status}).`,
-          "ERROR"
-        );
-        return data?.unconfigured ? { token: "", socket: "", unconfigured: true } : null;
-      }
-
-      if (typeof data?.token === "string" && typeof data?.socket === "string") {
-        return { token: data.token, socket: data.socket };
-      }
-      return null;
-    } catch (err) {
-      appendLog(
-        `Gagal meminta kredensial WebSocket: ${
-          err instanceof Error ? err.message : "Kesalahan jaringan"
-        }`,
-        "ERROR"
-      );
-      return null;
-    }
-  }, [appendLog]);
-
-  const scheduleReconnect = useCallback(
-    (connectFn: () => void) => {
-      if (isUnmountedRef.current) return;
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-      }
-      const attempt = reconnectAttemptRef.current;
-      const delayMs = Math.min(1500 * Math.pow(1.6, attempt), 20000);
-      reconnectAttemptRef.current = Math.min(attempt + 1, 10);
-
-      setWsStatus("reconnecting");
-      appendLog(
-        `Koneksi WebSocket terputus. Mencoba reconnect otomatis dalam ${Math.round(
-          delayMs / 1000
-        )} detik...`,
-        "SYSTEM"
-      );
-
-      reconnectTimerRef.current = setTimeout(() => {
-        connectFn();
-      }, delayMs);
-    },
-    [appendLog]
-  );
-
-  const connectWebSocket = useCallback(async () => {
-    if (isUnmountedRef.current) return;
-
-    if (wsRef.current) {
-      try {
-        wsRef.current.onclose = null;
-        wsRef.current.close();
-      } catch {
-        // Ignore close error
-      }
-      wsRef.current = null;
-    }
-
-    setWsStatus(reconnectAttemptRef.current > 0 ? "reconnecting" : "connecting");
-
-    const creds = await fetchWsCreds();
-    if (isUnmountedRef.current) return;
-
-    if (!creds) {
-      setWsStatus("error");
-      scheduleReconnect(() => {
-        void connectWebSocket();
-      });
-      return;
-    }
-
-    if (creds.unconfigured) {
-      setWsStatus("disconnected");
-      return;
-    }
-
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(creds.socket);
-    } catch (err) {
-      setWsStatus("error");
-      appendLog(
-        `Gagal membuka WebSocket (${creds.socket}): ${
-          err instanceof Error ? err.message : "URL tidak valid"
-        }`,
-        "ERROR"
-      );
-      scheduleReconnect(() => {
-        void connectWebSocket();
-      });
-      return;
-    }
-
-    wsRef.current = socket;
-
-    socket.onopen = () => {
-      if (isUnmountedRef.current) return;
-      socket.send(JSON.stringify({ event: "auth", args: [creds.token] }));
-    };
-
-    socket.onmessage = async (event) => {
-      if (isUnmountedRef.current) return;
-      let payload: { event?: string; args?: string[] };
-      try {
-        payload = JSON.parse(String(event.data));
-      } catch {
-        return;
-      }
-
-      const ev = payload.event;
-      const args = Array.isArray(payload.args) ? payload.args : [];
-
-      switch (ev) {
-        case "auth success": {
-          reconnectAttemptRef.current = 0;
-          setWsStatus("connected");
-          appendLog("Terhubung ke Pterodactyl Live Console WebSocket.", "SYSTEM");
-          socket.send(JSON.stringify({ event: "send logs", args: [null] }));
-          socket.send(JSON.stringify({ event: "send stats", args: [null] }));
-          break;
-        }
-        case "console output": {
-          if (typeof args[0] === "string") {
-            appendLog(args[0]);
-          }
-          break;
-        }
-        case "daemon message": {
-          if (typeof args[0] === "string") {
-            appendLog(args[0], "SYSTEM");
-          }
-          break;
-        }
-        case "daemon error": {
-          if (typeof args[0] === "string") {
-            appendLog(args[0], "ERROR");
-          }
-          break;
-        }
-        case "status": {
-          if (typeof args[0] === "string") {
-            const newState = normalizeWsState(args[0]);
-            setLiveResources((prev) =>
-              prev
-                ? { ...prev, state: newState }
-                : {
-                    state: newState,
-                    cpuAbsolute: 0,
-                    memoryBytes: 0,
-                    diskBytes: 0,
-                    networkRxBytes: 0,
-                    networkTxBytes: 0,
-                    uptimeMs: 0,
-                  }
-            );
-            appendLog(`Status server: ${newState.toUpperCase()}`, "SYSTEM");
-          }
-          break;
-        }
-        case "stats": {
-          if (typeof args[0] === "string") {
-            try {
-              const s = JSON.parse(args[0]);
-              setLiveResources({
-                state: normalizeWsState(String(s.state ?? "unknown")),
-                cpuAbsolute: Number(s.cpu_absolute ?? 0),
-                memoryBytes: Number(s.memory_bytes ?? 0),
-                diskBytes: Number(s.disk_bytes ?? 0),
-                networkRxBytes: Number(s.network?.rx_bytes ?? 0),
-                networkTxBytes: Number(s.network?.tx_bytes ?? 0),
-                uptimeMs: Number(s.uptime ?? 0),
-              });
-            } catch {
-              // Ignore malformed stats frame
-            }
-          }
-          break;
-        }
-        case "token expiring":
-        case "token expired": {
-          if (renewingTokenRef.current) return;
-          renewingTokenRef.current = true;
-          setWsStatus("token_expired");
-          const fresh = await fetchWsCreds();
-          renewingTokenRef.current = false;
-          if (fresh && fresh.token && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({ event: "auth", args: [fresh.token] }));
-          } else {
-            socket.close();
-          }
-          break;
-        }
-        case "jwt error": {
-          appendLog(
-            `Autentikasi WebSocket ditolak: ${args[0] ?? "token tidak valid"}`,
-            "ERROR"
-          );
-          setWsStatus("error");
-          break;
-        }
-        default:
-          break;
-      }
-    };
-
-    socket.onerror = () => {
-      if (isUnmountedRef.current) return;
-      setWsStatus("error");
-    };
-
-    socket.onclose = () => {
-      if (isUnmountedRef.current) return;
-      scheduleReconnect(() => {
-        void connectWebSocket();
-      });
-    };
-  }, [appendLog, fetchWsCreds, scheduleReconnect]);
-
-  // Initial load & periodic REST polling (server details + fallback metrics)
   useEffect(() => {
-    isUnmountedRef.current = false;
-
-    const init = async () => {
-      const ok = await fetchServerInfo();
-      if (ok) {
-        void connectWebSocket();
-      }
-    };
-
-    void init();
-
+    void fetchServerInfo();
     const pollId = setInterval(() => {
       void fetchServerInfo();
     }, SERVER_POLL_INTERVAL_MS);
 
-    return () => {
-      isUnmountedRef.current = true;
-      clearInterval(pollId);
-      if (reconnectTimerRef.current) {
-        clearTimeout(reconnectTimerRef.current);
-      }
-      if (wsRef.current) {
-        wsRef.current.onclose = null;
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
-  }, [connectWebSocket, fetchServerInfo]);
+    return () => clearInterval(pollId);
+  }, [fetchServerInfo]);
 
   const handleSubmitCommand = useCallback(
     async (command: string) => {
       pushCommandHistory(command);
-      appendLog(`> ${command}`, "CMD");
       setIsSending(true);
 
       try {
@@ -397,81 +101,128 @@ export default function ConsoleApp() {
 
         const data = (await res.json()) as CommandApiResponse;
 
-        if (data.type === "power_notice") {
-          appendLog(data.message, "WARN");
-          return;
-        }
+        const status: SentCommandItem["status"] =
+          data.type === "blocked"
+            ? "blocked"
+            : res.ok && data.ok
+            ? "sent"
+            : "error";
 
-        if (!res.ok || !data.ok) {
-          appendLog(
-            data.message || `Command gagal dikirim (HTTP ${res.status}).`,
-            "ERROR"
-          );
-          return;
-        }
+        const item: SentCommandItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          command,
+          time: formatCurrentTime(),
+          status,
+          message:
+            data.message ||
+            (status === "sent"
+              ? "Command berhasil dikirim."
+              : `Command gagal dikirim (HTTP ${res.status}).`),
+        };
 
-        if (data.message.includes("Catatan:")) {
-          appendLog(data.message, "SYSTEM");
-        }
+        setSentResults((prev) => [item, ...prev].slice(0, MAX_SENT_RESULTS));
       } catch (err) {
-        appendLog(
-          `Gagal menghubungi API command: ${
+        const item: SentCommandItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          command,
+          time: formatCurrentTime(),
+          status: "error",
+          message: `Gagal menghubungi API command: ${
             err instanceof Error ? err.message : "Kesalahan jaringan"
           }`,
-          "ERROR"
-        );
+        };
+        setSentResults((prev) => [item, ...prev].slice(0, MAX_SENT_RESULTS));
       } finally {
         setIsSending(false);
       }
     },
-    [appendLog, pushCommandHistory]
+    [pushCommandHistory]
   );
 
-  const handleCopyLogs = useCallback(async () => {
-    if (logs.length === 0) return false;
-    const text = logs
-      .map((entry) => {
-        const time = entry.timestamp ?? entry.receivedAt;
-        return `[${time}] [${entry.level}] ${entry.message}`;
-      })
-      .join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [logs]);
-
-  const handleClearLocal = useCallback(() => {
-    setLogs([]);
-  }, []);
-
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-3 px-3 py-3 sm:px-5 sm:py-5">
+    <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-3 px-3 py-4 sm:px-5 sm:py-6">
       <DashboardHeader
         server={server}
-        liveResources={liveResources}
         apiStatus={apiStatus}
-        wsStatus={wsStatus}
         apiError={apiError}
       />
 
-      <div className="flex flex-1 flex-col shadow-neon-soft rounded-xl">
-        <TerminalConsole
-          logs={logs}
-          autoScroll={autoScroll}
-          onToggleAutoScroll={() => setAutoScroll((prev) => !prev)}
-          onClearLocal={handleClearLocal}
-          onCopyLogs={handleCopyLogs}
-        />
-        <CommandBar
-          commandHistory={commandHistory}
-          isSending={isSending}
-          disabled={apiStatus === "unconfigured"}
-          onSubmitCommand={handleSubmitCommand}
-        />
-      </div>
+      <CommandBar
+        commandHistory={commandHistory}
+        isSending={isSending}
+        disabled={apiStatus === "unconfigured"}
+        onSubmitCommand={handleSubmitCommand}
+      />
+
+      {/* Status Command yang Terkirim (bukan live log server) */}
+      <section className="neon-card rounded-xl p-4 sm:p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+            Status Command Terakhir
+          </h3>
+          {sentResults.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSentResults([])}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-obsidian-950 px-2 py-1 text-[11px] text-zinc-400 transition hover:border-crimson-neon/50 hover:text-red-200"
+            >
+              <Trash2 className="h-3 w-3" />
+              Bersihkan
+            </button>
+          )}
+        </div>
+
+        {sentResults.length === 0 ? (
+          <p className="py-6 text-center text-xs text-zinc-500">
+            Belum ada command yang dikirim. Ketik command di atas untuk langsung mengirim ke server Minecraft.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {sentResults.map((item) => {
+              const styles =
+                item.status === "sent"
+                  ? {
+                      border: "border-emerald-500/30 bg-emerald-950/20",
+                      icon: <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />,
+                      text: "text-emerald-200",
+                    }
+                  : item.status === "blocked"
+                  ? {
+                      border: "border-amber-500/35 bg-amber-950/20",
+                      icon: <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />,
+                      text: "text-amber-200",
+                    }
+                  : {
+                      border: "border-crimson-neon/40 bg-crimson-950/40",
+                      icon: <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-crimson-neon" />,
+                      text: "text-red-200",
+                    };
+
+              return (
+                <div
+                  key={item.id}
+                  className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 animate-fade-in-up ${styles.border}`}
+                >
+                  {styles.icon}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <code className="break-all font-mono text-xs font-semibold text-white">
+                        &gt; {item.command}
+                      </code>
+                      <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                        {item.time}
+                      </span>
+                    </div>
+                    <p className={`mt-1 text-[11px] leading-snug ${styles.text}`}>
+                      {item.message}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </main>
   );
 }
