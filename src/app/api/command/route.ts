@@ -65,11 +65,11 @@ export async function POST(request: Request) {
   if (PTERODACTYL_ONLY_POWER_COMMANDS.has(baseCmd)) {
     const explanationMap: Record<string, string> = {
       start:
-        "'start' bukan command bawaan Minecraft, melainkan tindakan power management Pterodactyl (POST /api/client/servers/{id}/power dengan signal "start"). Website ini hanya berfungsi sebagai Live Console tanpa kontrol power, jadi server tidak dapat dinyalakan melalui command console.",
+        "'start' bukan command bawaan Minecraft, melainkan tindakan power management Pterodactyl (POST /api/client/servers/{id}/power dengan signal 'start'). Website ini hanya berfungsi sebagai Live Console tanpa kontrol power, jadi server tidak dapat dinyalakan melalui command console.",
       restart:
-        "'restart' umumnya merupakan tindakan power management Pterodactyl (signal "restart"), bukan command Minecraft vanilla bawaan. Beberapa server software (seperti Spigot/Paper dengan restart-script) mungkin mendukungnya, tetapi karena tidak semua server mendukungnya dan website ini tidak menggunakan Power API, command ini tidak disimulasikan sebagai berhasil.",
+        "'restart' umumnya merupakan tindakan power management Pterodactyl (signal 'restart'), bukan command Minecraft vanilla bawaan. Beberapa server software (seperti Spigot/Paper dengan restart-script) mungkin mendukungnya, tetapi karena tidak semua server mendukungnya dan website ini tidak menggunakan Power API, command ini tidak disimulasikan sebagai berhasil.",
       kill:
-        "'kill' bukan command bawaan Minecraft, melainkan sinyal paksa SIGKILL dari power management Pterodactyl (signal "kill"). Website ini tidak menyediakan tindakan power management sehingga command 'kill' tidak dijalankan.",
+        "'kill' bukan command bawaan Minecraft, melainkan sinyal paksa SIGKILL dari power management Pterodactyl (signal 'kill'). Website ini tidak menyediakan tindakan power management sehingga command 'kill' tidak dijalankan.",
     };
 
     return NextResponse.json<CommandApiResponse>(
